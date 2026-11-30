@@ -16,15 +16,16 @@
     </h1>
 
     <!--login box with username and password text boxes-->
+    <form id="loginbox">
     <div class="loginbox">
         <p>
             <label class="loginlabels">Username</label>
             <br>
-            <input class="logintextbox" type="text" name="username" size="40" maxlength="20" placeholder="..." />
+            <input class="logintextbox" type="text" id="username" name="username" size="40" maxlength="20" placeholder="..." required />
             <br><br><br><br>
             <label class="loginlabels">Password</label>
             <br>
-            <input class="logintextbox" type="text" name="password" size="40" maxlength="20" placeholder="..." />
+            <input class="logintextbox" type="password" id="password" name="password" size="40" maxlength="20" placeholder="..." required />
         </p>
     </div>
 
@@ -35,12 +36,39 @@
                 Back
             </a>
             <br>
-            <a href="Dashboard.html" class="nextbutton">
-                Next
-            </a>
+            <button type="submit" class="nextbutton">
+                Login
+            </button>
         </p>
     </div>
+</form>
 
+    <!--display login result-->
+    <p id="message"></p>
+
+    <!--send login info to java-->
+    <script>
+        document.getElementById("loginbox").addEventListener("submit", function(event){
+            event.preventDefault();
+            const username = document.getElementById("username").value;
+            const password = document.getElementById("password").value;
+            fetch("/login", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: new URLSearchParams({
+                    username: username,
+                    password: password
+                })
+            })
+
+            .then(response => response.text())
+            .then(result => {document.getElementById("message").textContent = result;
+                            });
+        });
+    </script>
+    
 </body>
 
 </html>
