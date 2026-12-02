@@ -1,157 +1,233 @@
-import java.time.LocalDateTime;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
-import java.util.Scanner;
+import java.util.ArrayList;
 
-public class Main {
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+public class Server {
 
-    public static void main(String[] args) {
-        DatabaseOperations.initTables();
-        Scanner scanner = new Scanner(System.in);
+    public record User(String username, String password) {}
 
-        while (true) {
-            System.out.println("\n=== Welcome to Hush ===");
-            System.out.println("1. Login");
-            System.out.println("2. Create Account");
-            System.out.println("3. Exit");
-            System.out.print("Select an option: ");
+    public record SendMsgCommand(String author, String recipient, String content) {}
 
-            String choice = scanner.nextLine().trim();
-            if (choice.equals("1")) {
-                User loggedInUser = handleLogin(scanner);
-                if (loggedInUser != null) {
-                    runUserSession(scanner, loggedInUser);
-                    break;
-                }
-            } else if (choice.equals("2")) {
-                User newUser = handleAccountCreation(scanner);
-                if (newUser != null) {
-                    runUserSession(scanner, newUser);
-                    break;
-                }
-            } else if (choice.equals("3")) {
-                System.out.println("Farewell!");
-                break;
-            } else {
-                System.out.println("Invalid selection. Please try again.");
+    private record Reply(int status, String body) {}
+
+    private static final String BASE_URL = System.getenv()
+            .getOrDefault("HUSH_SERVER_URL", "https://desktop.tail22ee8d.ts.net/")
+            .replaceAll("/+$", "");
+
+    private static final DateTimeFormatter DISPLAY_FORMAT
+            = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
+
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+
+    private static volatile String sessionToken;
+    private static volatile boolean pollFailing;
+
+    static boolean validateUser(User user) {
+        try {
+            Reply reply = call("POST", "/api/login",
+                    form("username", user.username(), "password", user.password()));
+            if (reply.status() == 200) {
+                sessionToken = reply.body().trim();
+                return true;
             }
-        }
-
-        scanner.close();
-    }
-
-    private static User handleAccountCreation(Scanner scanner) {
-        System.out.println("\n--- Account Creation ---");
-        System.out.print("Enter a username: ");
-        String username = scanner.nextLine().trim();
-
-        if (username.isEmpty()) {
-            System.out.println("Username cannot be empty.");
-            return null;
-        }
-
-        if (DatabaseOperations.findUser(username) != null) {
-            System.out.println("That username is already taken. Please try again.");
-            return null;
-        }
-
-        while (true) {
-            System.out.print("Enter password: ");
-            String password = scanner.nextLine();
-
-            System.out.print("Confirm password: ");
-            String confirmPassword = scanner.nextLine();
-
-            if (!password.equals(confirmPassword)) {
-                System.out.println("Passwords do not match. The password process is restarting.\n");
-                continue;
+            if (reply.status() != 401) {
+                printError(reply);
             }
-
-            User newUser = new User(username, password);
-            if (DatabaseOperations.saveUser(newUser)) {
-                System.out.println("Account created successfully! You are now logged in.");
-                return newUser;
-            } else {
-                System.out.println("Could not create account due to a database error.");
-                return null;
-            }
+            return false;
+        } catch (IOException e) {
+            System.err.println("Error: could not reach the server (" + describe(e) + ")");
+            return false;
         }
     }
 
-    private static User handleLogin(Scanner scanner) {
-        System.out.println("\n--- Login ---");
-        System.out.print("Username: ");
-        String username = scanner.nextLine().trim();
-
-        System.out.print("Password: ");
-        String password = scanner.nextLine();
-
-        User user = DatabaseOperations.authenticate(username, password);
-        if (user != null) {
-            System.out.println("Login successful! Welcome back, " + user.getUsername() + ".");
-            return user;
-        } else {
-            System.out.println("Login failed: Username or password does not match.");
-            return null;
-        }
-    }
-
-    private static void runUserSession(Scanner scanner, User currentUser) {
-        while (true) {
-            System.out.println("\n=== Dashboard (User: " + currentUser.getUsername() + ") ===");
-            System.out.println("1. Read messages");
-            System.out.println("2. Send message");
-            System.out.println("3. Logout");
-            System.out.print("Choose an option: ");
-
-            String choice = scanner.nextLine().trim();
-            switch (choice) {
-                case "1" -> readMessagesFor(currentUser.getUsername());
-                case "2" -> sendMessage(scanner, currentUser);
-                case "3" -> {
-                    System.out.println("Farewell!");
-                    return;
-                }
-                default -> System.out.println("Invalid option. Please try again.");
+    static boolean isUsernameAvailable(String username) {
+        try {
+            Reply reply = call("GET", "/api/username-available?username=" + encode(username), null);
+            if (reply.status() == 200) {
+                return Boolean.parseBoolean(reply.body().trim());
             }
+            printError(reply);
+            return false;
+        } catch (IOException e) {
+            System.err.println("Error: could not reach the server (" + describe(e) + ")");
+            return false;
         }
     }
 
-    private static void readMessagesFor(String username) {
-        System.out.println("\n--- Your Inbox ---");
-        List<Message> userMessages = DatabaseOperations.loadMessagesFor(username);
-
-        if (userMessages.isEmpty()) {
-            System.out.println("No messages found.");
-        } else {
-            for (Message msg : userMessages) {
-                System.out.println("----------------------------------------");
-                System.out.println("From:    " + msg.getAuthor());
-                System.out.println("Date:    " + msg.getTimestamp());
-                System.out.println("Message: " + msg.getContent());
+    static boolean saveUser(User user) {
+        try {
+            Reply reply = call("POST", "/api/register",
+                    form("username", user.username(), "password", user.password()));
+            if (reply.status() == 201) {
+                sessionToken = reply.body().trim();
+                return true;
             }
-            System.out.println("----------------------------------------");
+            printError(reply);
+            return false;
+        } catch (IOException e) {
+            System.err.println("Error: could not reach the server (" + describe(e) + ")");
+            return false;
         }
     }
 
-    private static void sendMessage(Scanner scanner, User currentUser) {
-        System.out.println("\n--- Send Message ---");
-        System.out.print("Recipient username: ");
-        String recipient = scanner.nextLine().trim();
+    static ArrayList<Message> loadMessagesFor(String username) {
+        return fetchMessages(0L);
+    }
 
-        if (DatabaseOperations.findUser(recipient) == null) {
-            System.out.println("Error: Recipient '" + recipient + "' does not exist.");
+    static ArrayList<Message> loadNewMessagesFor(String username, long ID) {
+        return fetchMessages(ID);
+    }
+
+    static boolean sendMsg(SendMsgCommand msg) {
+        try {
+            Reply reply = call("POST", "/api/messages",
+                    form("recipient", msg.recipient(), "content", msg.content()));
+            if (reply.status() == 201) {
+                return true;
+            }
+            printError(reply);
+            return false;
+        } catch (IOException e) {
+            System.err.println("Error: could not reach the server (" + describe(e) + ")");
+            return false;
+        }
+    }
+
+    static void logout() {
+        if (sessionToken == null) {
             return;
         }
+        try {
+            call("POST", "/api/logout", "");
+        } catch (IOException e) {
+            // The session just stays valid on the server until it restarts.
+        } finally {
+            sessionToken = null;
+        }
+    }
 
-        System.out.print("Enter your message: ");
-        String content = scanner.nextLine();
+    private static ArrayList<Message> fetchMessages(long afterId) {
+        ArrayList<Message> messages = new ArrayList<>();
+        if (sessionToken == null) {
+            return messages;
+        }
 
-        String timestamp = LocalDateTime.now().format(DATE_FORMATTER);
-        Message message = new Message(recipient, currentUser.getUsername(), timestamp, content);
-        DatabaseOperations.saveMessage(message);
+        try {
+            Reply reply = call("GET", "/api/messages?after=" + afterId, null);
+            if (reply.status() == 401) {
+                sessionToken = null;
+                System.err.println("Error: your session has expired. Type /logout and log in again.");
+                return messages;
+            }
+            if (reply.status() != 200) {
+                reportPollFailure("server returned " + reply.status());
+                return messages;
+            }
+            if (pollFailing) {
+                pollFailing = false;
+                System.err.println("Reconnected to the server.");
+            }
+            for (String line : reply.body().lines().toList()) {
+                Message message = parseMessage(line);
+                if (message != null) {
+                    messages.add(message);
+                }
+            }
+        } catch (IOException e) {
+            reportPollFailure(describe(e));
+        }
+        return messages;
+    }
 
-        System.out.println("Message sent successfully!");
+    private static Message parseMessage(String line) {
+        String[] fields = line.split("\t", -1);
+        if (fields.length != 5) {
+            return null;
+        }
+        try {
+            long id = Long.parseLong(fields[0]);
+            String recipient = decode(fields[1]);
+            String author = decode(fields[2]);
+            String timestamp = DISPLAY_FORMAT.format(Instant.ofEpochMilli(Long.parseLong(fields[3])));
+            String content = decode(fields[4]);
+            return new Message(id, recipient, author, timestamp, content);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static Reply call(String method, String path, String formBody) throws IOException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path))
+                .timeout(Duration.ofSeconds(10));
+
+        if (formBody != null) {
+            builder.header("Content-Type", "application/x-www-form-urlencoded");
+            builder.method(method, HttpRequest.BodyPublishers.ofString(formBody));
+        } else {
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+
+        String token = sessionToken;
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+
+        try {
+            HttpResponse<String> response
+                    = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            return new Reply(response.statusCode(), response.body());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+    }
+
+    private static String form(String... keysAndValues) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            if (i > 0) {
+                sb.append('&');
+            }
+            sb.append(encode(keysAndValues[i])).append('=').append(encode(keysAndValues[i + 1]));
+        }
+        return sb.toString();
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private static String decode(String value) {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
+    private static void printError(Reply reply) {
+        System.err.println("Error: " + reply.body().trim());
+    }
+
+    private static void reportPollFailure(String reason) {
+        if (!pollFailing) {
+            pollFailing = true;
+            System.err.println("Warning: can't reach the server (" + reason + "). Still trying...");
+        }
+    }
+
+    private static String describe(IOException e) {
+        String message = e.getMessage();
+        return e.getClass().getSimpleName() + (message == null ? "" : ": " + message);
     }
 }
