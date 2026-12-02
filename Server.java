@@ -1,3 +1,4 @@
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -21,7 +22,7 @@ public class Server {
     private record Reply(int status, String body) {}
 
     private static final String BASE_URL = System.getenv()
-            .getOrDefault("HUSH_SERVER_URL", "http://localhost:8080")
+            .getOrDefault("HUSH_SERVER_URL", "https://desktop.tail22ee8d.ts.net/")
             .replaceAll("/+$", "");
 
     private static final DateTimeFormatter DISPLAY_FORMAT
