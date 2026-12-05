@@ -4,7 +4,7 @@ A lightweight, three-tier, terminal-based instant messaging application built in
 
 ## Features
 
-* **Zero-Config Client:** Hush is packaged as a standalone `.jar`, with no external third-party dependencies on the client side.
+* **No-Setup Client:** Hush is packaged as a standalone `.jar`, with no external third-party dependencies on the client side.
 * **Real-Time Polling:** A multi-threaded TUI separates console input from background incremental message polling, allowing incoming messages to be displayed as they arrive in real time.
 * **Three-Tier Architecture:** Clean separation between the TUI client, an HTTP backend, and a cloud-hosted PostgreSQL database.
 * **Security First:**
