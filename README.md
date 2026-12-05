@@ -1,6 +1,6 @@
 # Hush
 
-A lightweight, three-tier, terminal-based instant messaging application built in pure Java. Download a single `.jar` file, create an account, and send messages across machines with zero local database setup.
+A lightweight, three-tier, terminal-based instant messaging application built in pure Java. Just download a single `.jar` file, create an account, and send messages across machines with zero local database setup.
 
 ## Features
 
